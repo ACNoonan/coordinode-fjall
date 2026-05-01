@@ -853,6 +853,21 @@ impl Database {
 
                             let tree = &keyspace.tree;
 
+                            // Skip entries already persisted to SST. Without this
+                            // check, journal entries that were flushed before the
+                            // process exited get re-applied on reopen — invisible
+                            // for inserts (idempotent), but for `MergeOperand`
+                            // entries this doubles the operand stack and silently
+                            // produces wrong values (counters increment twice,
+                            // etc.). `recover_sealed_memtables` does the
+                            // equivalent skip on its branch (see recovery.rs:240);
+                            // this is the missing one for the active journal.
+                            if let Some(keyspace_lsn) = tree.get_highest_persisted_seqno() {
+                                if keyspace_lsn >= batch.seqno {
+                                    continue;
+                                }
+                            }
+
                             match item.value_type {
                                 lsm_tree::ValueType::Value => {
                                     tree.insert(item.key, item.value, batch.seqno);

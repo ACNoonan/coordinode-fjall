@@ -145,6 +145,13 @@ pub(super) fn serialize_item_payload<W: Write>(
             let compressed = zstd::bulk::compress(value, level)?;
             std::borrow::Cow::Owned(compressed)
         }
+
+        // CompressionType is `#[non_exhaustive]` upstream — fall back to
+        // storing the value uncompressed for any variant we don't recognize.
+        // Reads will fail if they see a compression marker the journal
+        // doesn't know how to decode, but that's strictly safer than
+        // silently corrupting on encode.
+        _ => std::borrow::Cow::Borrowed(value),
     };
 
     // NOTE: Truncation is okay and actually needed
@@ -326,6 +333,13 @@ fn decode_item_payload<R: Read>(
 
             Slice::from(decompressed)
         }
+
+        // CompressionType is `#[non_exhaustive]` upstream — fall back to a
+        // decompression error for unknown variants. Encode-side mirrors this
+        // by storing as None, so reads should not encounter unknowns from
+        // our own writes; this arm exists for forward-compat / cross-version
+        // safety.
+        _ => return Err(crate::Error::Decompress(compression)),
     };
 
     Ok((keyspace_id, key, value, value_type, compression))

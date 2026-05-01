@@ -43,6 +43,20 @@ pub enum Error {
     /// Merge operation attempted on a keyspace without a merge operator
     MissingMergeOperator,
 
+    /// A merge operator was registered for a keyspace whose persisted
+    /// metadata names a *different* operator. Reads/compaction would apply
+    /// incompatible semantics to existing operands, so recovery is rejected.
+    ///
+    /// `supplied` is `None` if the keyspace previously had a merge operator
+    /// configured but the assigner returned `None` for it on this open.
+    MergeOperatorMismatch {
+        /// Operator name persisted in the keyspace's manifest.
+        stored: String,
+
+        /// Operator name supplied by the assigner this open, if any.
+        supplied: Option<String>,
+    },
+
     /// Keyspace is deleted
     KeyspaceDeleted,
 
@@ -67,7 +81,14 @@ impl From<std::io::Error> for Error {
 
 impl From<lsm_tree::Error> for Error {
     fn from(inner: lsm_tree::Error) -> Self {
-        Self::Storage(inner)
+        // Unwrap the specific variants we surface as fjall-typed errors so
+        // callers can pattern-match without reaching into Storage(_).
+        match inner {
+            lsm_tree::Error::MergeOperatorMismatch { stored, supplied } => {
+                Self::MergeOperatorMismatch { stored, supplied }
+            }
+            other => Self::Storage(other),
+        }
     }
 }
 
